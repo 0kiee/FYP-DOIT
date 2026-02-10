@@ -1,0 +1,2652 @@
+{% extends 'base.html' %}
+{% block content %}
+
+<!-- Session Header -->
+<div class="session-header">
+    <div class="session-info">
+        <div class="breadcrumb">
+            <a href="{% url 'room' room_id=session.room.id %}" class="breadcrumb-link">
+                <span class="breadcrumb-icon">🏠</span>
+                {{session.room.name}}
+            </a>
+            <span class="breadcrumb-separator">/</span>
+            <span class="current-page">{{session.name}}</span>
+        </div>
+        
+        <p class="session-description">{{session.description}}</p>
+        
+        <div class="session-meta">
+            <div class="meta-item">
+                <span class="meta-icon">📅</span>
+                <span class="meta-label">Today:</span>
+                <span class="meta-value">{{today}}</span>
+            </div>
+            {% if session.started_at %}
+                <div class="meta-item status-started">
+                    <span class="meta-icon">🚀</span>
+                    <span class="meta-label">Started:</span>
+                    <span class="meta-value">{{ session.started_at }}</span>
+                </div>
+            {% else %}
+                <div class="meta-item status-pending">
+                    <span class="meta-icon">⏳</span>
+                    <span class="meta-label">Status:</span>
+                    <span class="meta-value">Not Started</span>
+                </div>
+            {% endif %}
+            {% if session.deadline and session.started_at %}
+                <div class="meta-item deadline-timer">
+                    <span class="meta-icon">⏰</span>
+                    <span class="meta-label">Deadline:</span>
+                    <span class="meta-value" id="deadline-timer">Calculating...</span>
+                </div>
+                {% if session.auto_end %}
+                    <div class="meta-item auto-end-info">
+                        <span class="meta-icon">🛑</span>
+                        <span class="meta-label">Auto-end:</span>
+                        <span class="meta-value">Enabled</span>
+                    </div>
+                {% endif %}
+            {% endif %}
+        </div>
+    </div>
+    
+    <div class="session-actions">
+        <!-- Notification Bell -->
+        <div class="notification-container">
+            <button class="notification-btn" onclick="toggleNotifications()">
+                <span class="notification-icon">🔔</span>
+                <span class="notification-badge" id="notification-badge" style="display: none;">0</span>
+            </button>
+            
+            <!-- Notification Dropdown -->
+            <div class="notification-dropdown" id="notification-dropdown" style="display: none;">
+                <div class="notification-header">
+                    <h3>Notifications</h3>
+                    <button onclick="markAllAsRead()" class="mark-all-read-btn">Mark all as read</button>
+                </div>
+                <div class="notification-list" id="notification-list">
+                    <!-- Notifications will be loaded here -->
+                </div>
+                <div class="notification-footer">
+                    <a href="{% url 'room-notices' room_id=session.room.id %}" class="see-all-btn">See all notices</a>
+                </div>
+            </div>
+        </div>
+
+        <!-- Members Dropdown -->
+        <div class="members-container">
+            <button class="members-btn" onclick="toggleMembers()">
+                <span class="btn-icon">👥</span>
+                Members ({{ session.members.count }})
+            </button>
+            
+            <!-- Members Dropdown -->
+            <div class="members-dropdown" id="members-dropdown" style="display: none;">
+                <div class="members-header">
+                    <h3>Session Members</h3>
+                </div>
+                <div class="members-list">
+                    {% for member in session.members.all %}
+                        <a href="{% url 'profile' username=member.username %}" class="member-item">
+                            <div class="member-avatar">
+                                <span class="avatar-text">{{member|upper|slice:":2"}}</span>
+                            </div>
+                            <div class="member-info">
+                                <span class="member-name">{{ member.username }}</span>
+                                <span class="member-stats">{{ member.total_hours_today|default:"0"|floatformat:2 }}h today</span>
+                            </div>
+                        </a>
+                    {% endfor %}
+                </div>
+            </div>
+        </div>
+
+        {% if request.user == session.room.admin %}
+            {% if not session.started_at %}
+            <form action="{% url 'startsession' session_id=session.id %}" method="post">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-primary btn-glow">
+                    <span class="btn-icon">🎯</span>
+                    Start Session
+                </button>
+            </form>
+            {% else %}
+            <form action="{% url 'endsession' session_id=session.id %}" method="post">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-danger">
+                    <span class="btn-icon">⏹️</span>
+                    End Session
+                </button>
+            </form>
+            {% endif %}
+        {% endif %}
+        
+        {% if session.started_at %}
+        <a class="btn btn-secondary" href="{% url 'createtask' session_id=session.id %}">
+            <span class="btn-icon">➕</span>
+            Create Task
+        </a>
+        {% endif %}
+            
+        {% if request.user in session.members.all or request.user == session.room.admin %}
+            <a href="{% url 'session-settings' session_id=session.id %}" class="settings-btn">
+                <span class="settings-icon">⚙️</span>
+            </a>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Session Status Messages -->
+{% if not session.started_at %}
+    <div class="status-message waiting">
+        <div class="status-icon">🎯</div>
+        <div class="status-content">
+            <h3>Session is not started yet</h3>
+            <p>Get ready! The session will begin once the admin starts it.</p>
+        </div>
+    </div>
+{% elif request.user not in session.members.all %}
+    <div class="status-message join-prompt">
+        <div class="status-icon">👋</div>
+        <div class="status-content">
+            <h3>You're not a member yet</h3>
+            <p>Join this session to start tracking your progress and compete with others!</p>
+
+            <form action="{% url 'joinsession' session_id=session.id %}" method="post" style="display:inline;">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-primary btn-glow">
+        <span class="btn-icon">🚀</span>
+        Join Session
+    </button>
+</form>
+        </div>
+    </div>
+{% else %}
+
+<!-- Main Content -->
+<div class="main-content">
+    <!-- Left Panel -->
+    <div class="left-panel">
+        <!-- My Tasks -->
+        <div class="content-card tasks-card">
+            <div class="card-header">
+                <h2 class="card-title">
+                    <span class="title-icon">📋</span>
+                    My Tasks
+                </h2>
+            </div>
+            <div class="card-content">
+                {% if my_tasks %}
+                    <div class="tasks-grid">
+                        {% for todo in my_tasks %}
+                            <div class="task-card {% if todo.completed %}task-completed{% endif %}">
+                                <div class="task-header">
+                                    <div class="task-title-section">
+                                        <h4 class="task-title">{{todo.task}}</h4>
+                                        <div class="task-stats">
+                                            <div class="stat-item today">
+                                                <span class="stat-icon">⚡</span>
+                                                <span class="stat-value">+{{todo.filledtoday|default:"0"}}h</span>
+                                                <span class="stat-label">today</span>
+                                            </div>
+                                            <div class="stat-item total">
+                                                <span class="stat-icon">📊</span>
+                                                <span class="stat-value">{{todo.total_hours|default:"0"|floatformat:2}}h</span>
+                                                <span class="stat-label">total</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="task-status">
+                                        {% if todo.completed %}
+                                            <span class="status-badge completed">
+                                                <span class="badge-icon">✅</span>
+                                                Completed
+                                            </span>
+                                        {% elif todo.filledtoday %}
+                                            <span class="status-badge active">
+                                                <span class="badge-icon">🔥</span>
+                                                Active
+                                            </span>
+                                        {% else %}
+                                            <span class="status-badge pending">
+                                                <span class="badge-icon">⏳</span>
+                                                Pending
+                                            </span>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                                
+                                <div class="task-actions">
+                                    {% if not todo.filledtoday and not todo.completed %}
+                                        <form method="POST" class="time-form">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="todo_id" value="{{ todo.id }}">
+                                            <div class="time-input-group">
+                                                <div class="input-wrapper">
+                                                    <input type="text" name="hours" placeholder="3H 45M" class="time-input" pattern="^(\d+[hH]\s?)?(\d+[mM])?$" title="Format: 3H 45M">
+                                                    <span class="input-icon">⏱️</span>
+                                                </div>
+                                                <button type="submit" class="btn btn-small btn-primary">
+                                                    <span class="btn-icon">➕</span>
+                                                    Add Time
+                                                </button>
+                                            </div>
+                                        </form>
+                                    {% elif todo.filledtoday and not todo.completed %}
+                                        <form method="POST" class="time-form">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="todo_id" value="{{ todo.id }}">
+                                            <div class="time-input-group">
+                                                <div class="input-wrapper">
+                                                    <input type="text" name="hours" placeholder="1H 30M" class="time-input" pattern="^(\d+[hH]\s?)?(\d+[mM])?$" title="Format: 3H 45M">
+                                                    <span class="input-icon">⏱️</span>
+                                                </div>
+                                                <button type="submit" class="btn btn-small btn-accent">
+                                                    <span class="btn-icon">🚀</span>
+                                                    Add More
+                                                </button>
+                                            </div>
+                                        </form>
+                                    {% endif %}
+                                    
+                                    <div class="task-controls">
+                                        <form action="{% url 'toggletask' task_id=todo.id %}" method="post">
+                                            {% csrf_token %}
+                                            {% if todo.completed %}
+                                                <button type="submit" class="btn btn-small btn-warning">
+                                                    <span class="btn-icon">🔄</span>
+                                                    Reopen
+                                                </button>
+                                            {% else %}
+                                                <button type="submit" class="btn btn-small btn-success">
+                                                    <span class="btn-icon">✅</span>
+                                                    Complete
+                                                </button>
+                                            {% endif %}
+                                        </form>
+                                        <a href="{% url 'deletetask' task_id=todo.id %}" class="btn btn-small btn-danger-outline">
+                                            <span class="btn-icon">🗑️</span>
+                                        </a>
+                                    </div>
+                                </div>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <div class="empty-state">
+                        <div class="empty-icon">📋</div>
+                        <h3>No tasks yet</h3>
+                        <p>Create your first task to get started on your productivity journey!</p>
+                        <a href="{% url 'createtask' session_id=session.id %}" class="btn btn-primary btn-glow">
+                            <span class="btn-icon">🎯</span>
+                            Create First Task
+                        </a>
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Friends Progress -->
+        {% if other_members %}
+            <div class="content-card friends-card">
+                <div class="card-header">
+                    <h2 class="card-title">
+                        <span class="title-icon">👥</span>
+                        Friends' Progress
+                    </h2>
+                </div>
+                <div class="card-content">
+                    <div class="friends-grid">
+                        {% for member in other_members %}
+                            <div class="friend-card">
+                                <div class="friend-header">
+                                    <div class="friend-info">
+                                        <a href="{% url 'profile' username=member.username %}" class="friend-profile-link">
+                                            <div class="friend-avatar">
+                                                <span class="avatar-text">{{member|upper|slice:":2"}}</span>
+                                            </div>
+                                        </a> 
+                                        <div class="friend-details">
+                                            <a href="{% url 'profile' username=member.username %}" class="friend-name-link">
+                                                <h4 class="friend-name">{{member}}</h4>
+                                            </a>
+                                            <div class="friend-stats">
+                                                <span class="stat-today">{{member.total_hours_today|default:"0"|floatformat:2}}h today</span>
+                                                <span class="stat-total">{{member.total_hours_all|default:"0"|floatformat:2}}h total</span>
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="friend-status">
+                                        {% if member.is_active_today %}
+                                            <span class="status-indicator active">
+                                                <span class="status-dot"></span>
+                                                Active
+                                            </span>
+                                        {% else %}
+                                            <span class="status-indicator inactive">
+                                                <span class="status-dot"></span>
+                                                Inactive
+                                            </span>
+                                        {% endif %}
+                                    </div>
+                                </div>
+                                
+                                <div class="friend-tasks-expanded">
+                                    {% for todo in member.todos.all %}
+                                        {% if todo.session == session %}
+                                            <div class="friend-task-detailed {% if todo.completed %}completed{% endif %}">
+                                                <div class="friend-task-header">
+                                                    <div class="friend-task-title-section">
+                                                        <h5 class="friend-task-title">{{todo.task}}</h5>
+                                                        <div class="friend-task-stats">
+                                                            <div class="friend-stat-item today">
+                                                                <span class="stat-icon">⚡</span>
+                                                                <span class="stat-value">+{{todo.filledtoday|default:"0"}}h</span>
+                                                                <span class="stat-label">today</span>
+                                                            </div>
+                                                            <div class="friend-stat-item total">
+                                                                <span class="stat-icon">📊</span>
+                                                                <span class="stat-value">{{todo.total_hours|default:"0"|floatformat:2}}h</span>
+                                                                <span class="stat-label">total</span>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                    <div class="friend-task-status">
+                                                        {% if todo.completed %}
+                                                            <span class="friend-status-badge completed">
+                                                                <span class="badge-icon">✅</span>
+                                                                Completed
+                                                            </span>
+                                                        {% elif todo.filledtoday %}
+                                                            <span class="friend-status-badge active">
+                                                                <span class="badge-icon">🔥</span>
+                                                                Active
+                                                            </span>
+                                                        {% else %}
+                                                            <span class="friend-status-badge pending">
+                                                                <span class="badge-icon">⏳</span>
+                                                                Pending
+                                                            </span>
+                                                        {% endif %}
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        {% endif %}
+                                    {% empty %}
+                                        <div class="no-tasks">
+                                            <span class="no-tasks-text">No tasks assigned yet</span>
+                                        </div>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                        {% endfor %}
+                    </div>
+                </div>
+            </div>
+        {% endif %}
+    </div>
+
+    <!-- Right Panel -->
+    <div class="right-panel">
+        <!-- Quick Stats -->
+        <div class="content-card stats-card">
+            <div class="card-header">
+                <h3 class="card-title">
+                    <span class="title-icon">📈</span>
+                    Quick Stats
+                </h3>
+            </div>
+            <div class="card-content">
+                <a href="{% url 'session-stats' session_id=session.id %}" class="stats-link">
+                    <span class="stats-icon">📊</span>
+                    <span class="stats-text">View Detailed Analytics</span>
+                    <span class="stats-arrow">→</span>
+                </a>
+            </div>
+        </div>
+
+        <!-- Leaderboard -->
+        <div class="content-card leaderboard-card">
+            <div class="card-header">
+                <h2 class="card-title">
+                    <span class="title-icon">🏆</span>
+                    Session Leaderboard
+                </h2>
+            </div>
+            <div class="card-content">
+                {% if not session.started_at %}
+                    <div class="session-countdown">
+                        <div class="countdown-icon">🚀</div>
+                        <h3>Session Starting Soon!</h3>
+                        <p>The competition will begin once the session is started. Get ready to show your progress!</p>
+                        <div class="preparation-tip">
+                            <span class="tip-icon">💡</span>
+                            <span class="tip-text">Pro tip: Create your tasks now to be ready!</span>
+                        </div>
+                    </div>
+                {% else %}
+                    <div class="leaderboard-list">
+                        {% for rank in session.rankings.all %}
+                            <div class="leaderboard-item rank-{{rank.rank}}">
+                                <div class="rank-position">
+                                    <span class="rank-number">{{rank.rank}}</span>
+                                    {% if rank.rank == 1 %}
+                                        <span class="rank-crown">👑</span>
+                                    {% elif rank.rank == 2 %}
+                                        <span class="rank-medal">🥈</span>
+                                    {% elif rank.rank == 3 %}
+                                        <span class="rank-medal">🥉</span>
+                                    {% endif %}
+                                </div>
+                                <a href="{% url 'profile' username=rank.user.username %}" class="rank-info-link">
+                                    <div class="rank-info">
+                                        <span class="rank-username">{{rank.user}}</span>
+                                        <span class="rank-score">{{rank.total_hours|default:"0"|floatformat:2}}h total</span>
+                                    </div>
+                                </a>
+                            </div>
+                        {% empty %}
+                            <div class="no-rankings">
+                                <div class="no-rankings-icon">📊</div>
+                                <p>No rankings yet. Start logging hours!</p>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endif %}
+
+<!-- Notification Modal -->
+<div class="notification-modal" id="notification-modal" style="display: none;">
+    <div class="notification-modal-content">
+        <div class="notification-modal-header">
+            <h3 id="modal-notification-title">Notification</h3>
+            <button class="modal-close-btn" onclick="closeNotificationModal()">×</button>
+        </div>
+        <div class="notification-modal-body" id="modal-notification-content">
+            <!-- Content will be loaded here -->
+        </div>
+        <div class="notification-modal-footer">
+            <button class="btn btn-primary" onclick="markNotificationAsRead()" id="mark-as-read-btn">Mark as Read</button>
+            <button class="btn btn-secondary" onclick="closeNotificationModal()">Close</button>
+        </div>
+    </div>
+</div>
+
+<script>
+let currentNotificationId = null;
+
+// Deadline Timer Function
+function updateDeadlineTimer() {
+    {% if session.deadline and session.started_at %}
+    const startedAt = new Date('{{ session.started_at|date:"c" }}');
+    const deadline = new Date('{{ session.deadline|date:"c" }}T23:59:59');
+    const now = new Date();
+    
+    const timeRemaining = deadline - now;
+    
+    const timerElement = document.getElementById('deadline-timer');
+    
+    if (timeRemaining <= 0) {
+        timerElement.textContent = 'Expired';
+        timerElement.style.color = '#ff6b6b';
+        return;
+    }
+    
+    const days = Math.floor(timeRemaining / (1000 * 60 * 60 * 24));
+    const hours = Math.floor((timeRemaining % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
+    const minutes = Math.floor((timeRemaining % (1000 * 60 * 60)) / (1000 * 60));
+    const seconds = Math.floor((timeRemaining % (1000 * 60)) / 1000);
+    
+    let timerText = '';
+    if (days > 0) {
+        timerText = `${days}d ${hours}h ${minutes}m ${seconds}s`;
+    } else if (hours > 0) {
+        timerText = `${hours}h ${minutes}m ${seconds}s`;
+    } else {
+        timerText = `${minutes}m ${seconds}s`;
+    }
+    
+    timerElement.textContent = timerText;
+    
+    // Change color based on time remaining
+    if (timeRemaining < 3600000) { // Less than 1 hour
+        timerElement.style.color = '#ff6b6b';
+    } else if (timeRemaining < 86400000) { // Less than 1 day
+        timerElement.style.color = '#fcb69f';
+    } else {
+        timerElement.style.color = '#4ecdc4';
+    }
+    {% endif %}
+}
+
+// Update timer every second
+{% if session.deadline and session.started_at %}
+setInterval(updateDeadlineTimer, 1000);
+updateDeadlineTimer(); // Initial call
+{% endif %}
+
+// Notification Functions
+function toggleNotifications() {
+    const dropdown = document.getElementById('notification-dropdown');
+    const isVisible = dropdown.style.display !== 'none';
+    
+    // Close members dropdown
+    document.getElementById('members-dropdown').style.display = 'none';
+    
+    if (!isVisible) {
+        fetchNotifications();
+        dropdown.style.display = 'block';
+    } else {
+        dropdown.style.display = 'none';
+    }
+}
+
+function toggleMembers() {
+    const dropdown = document.getElementById('members-dropdown');
+    const isVisible = dropdown.style.display !== 'none';
+    
+    // Close notifications dropdown
+    document.getElementById('notification-dropdown').style.display = 'none';
+    
+    dropdown.style.display = isVisible ? 'none' : 'block';
+}
+
+function fetchNotifications() {
+    fetch('{% url "notice-actions" room_id=session.room.id %}', {
+        method: 'GET',
+        headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+        }
+    })
+    .then(response => response.json())
+    .then(data => {
+        displayNotifications(data.notices);
+        updateNotificationBadge(data.notices.length);
+    })
+    .catch(error => {
+        console.error('Error fetching notifications:', error);
+    });
+}
+
+// function displayNotifications(notices) {
+//     const notificationList = document.getElementById('notification-list');
+    
+//     if (notices.length === 0) {
+//         notificationList.innerHTML = '<div class="no-notifications">No new notifications</div>';
+//         return;
+//     }
+
+    
+//     notificationList.innerHTML = notices.map(notice => `
+//         <div class="notification-item" onclick="openNotificationModal('${notice.id}', '${notice.title}', '${notice.content}', '${notice.author}' )">
+//             <div class="notification-content">
+//                 <h4 class="notification-title">${notice.title}</h4>
+//               <small class="notification-author">By: ${notice.author}</small>
+//             </div>
+//             <button class="notification-mark-read" onclick="event.stopPropagation(); markSingleNotificationAsRead('${notice.id}')" title="Mark as read">
+//                 ✓
+//             </button>
+//         </div>
+//     `).join('');
+// }
+
+
+function displayNotifications(notices) {
+    const notificationList = document.getElementById('notification-list');
+
+    if (notices.length === 0) {
+        notificationList.innerHTML = '<div class="no-notifications">No new notifications</div>';
+        return;
+    }
+
+    notificationList.innerHTML = ''; // clear
+
+    notices.forEach(notice => {
+        const item = document.createElement('div');
+        item.className = 'notification-item';
+        item.onclick = () => openNotificationModal(notice);
+
+        const contentDiv = document.createElement('div');
+        contentDiv.className = 'notification-content';
+
+        const titleEl = document.createElement('h4');
+        titleEl.className = 'notification-title';
+        if (notice.is_html) {
+            titleEl.innerHTML = notice.title;
+        } else {
+            titleEl.textContent = notice.title;
+        }
+
+        const authorEl = document.createElement('small');
+        authorEl.className = 'notification-author';
+        authorEl.textContent = `By: ${notice.author}`;
+
+        contentDiv.appendChild(titleEl);
+        contentDiv.appendChild(authorEl);
+
+        const markReadBtn = document.createElement('button');
+        markReadBtn.className = 'notification-mark-read';
+        markReadBtn.title = 'Mark as read';
+        markReadBtn.textContent = '✓';
+        markReadBtn.onclick = (event) => {
+            event.stopPropagation();
+            markSingleNotificationAsRead(notice.id);
+        };
+
+        item.appendChild(contentDiv);
+        item.appendChild(markReadBtn);
+
+        notificationList.appendChild(item);
+    });
+}
+
+function openNotificationModal(notice) {
+    currentNotificationId = notice.id;
+
+    const titleEl = document.getElementById('modal-notification-title');
+    if (notice.is_html) {
+        titleEl.innerHTML = notice.title;
+    } else {
+        titleEl.textContent = notice.title;
+    }
+
+    const contentContainer = document.getElementById('modal-notification-content');
+    contentContainer.innerHTML = `<div class="notification-author-info">By: ${notice.author}</div>`;
+
+    const contentEl = document.createElement('div');
+    contentEl.className = 'notification-full-content';
+    if (notice.is_html) {
+        contentEl.innerHTML = notice.content;
+    } else {
+        contentEl.textContent = notice.content;
+    }
+    contentContainer.appendChild(contentEl);
+
+    document.getElementById('notification-modal').style.display = 'flex';
+}
+
+
+function updateNotificationBadge(count) {
+    const badge = document.getElementById('notification-badge');
+    if (count > 0) {
+        badge.textContent = count;
+        badge.style.display = 'block';
+    } else {
+        badge.style.display = 'none';
+    }
+}
+
+// function openNotificationModal(id, title, content, author) {
+//     currentNotificationId = id;
+//     document.getElementById('modal-notification-title').innerHTML = title;
+    
+//     // Check if content should be rendered as HTML (you'll need to pass this info from backend)
+//     const contentContainer = document.getElementById('modal-notification-content');
+//     contentContainer.innerHTML = `
+//         <div class="notification-author-info">By: ${author}</div>
+//         <div class="notification-full-content">${content}</div>
+//     `;
+    
+//     document.getElementById('notification-modal').style.display = 'flex';
+// }
+
+function closeNotificationModal() {
+    document.getElementById('notification-modal').style.display = 'none';
+    currentNotificationId = null;
+}
+
+function markNotificationAsRead() {
+    if (!currentNotificationId) return;
+    
+    const formData = new FormData();
+    formData.append('notice_id', currentNotificationId);
+    formData.append('csrfmiddlewaretoken', document.querySelector('[name=csrfmiddlewaretoken]').value);
+    
+    fetch('{% url "notice-mark-as-read" %}', {
+        method: 'POST',
+        body: formData,
+        headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+        }
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            closeNotificationModal();
+            fetchNotifications(); // Refresh notifications
+        }
+    })
+    .catch(error => {
+        console.error('Error marking notification as read:', error);
+    });
+}
+
+function markSingleNotificationAsRead(noticeId) {
+    const formData = new FormData();
+    formData.append('notice_id', noticeId);
+    formData.append('csrfmiddlewaretoken', document.querySelector('[name=csrfmiddlewaretoken]').value);
+    
+    fetch('{% url "notice-mark-as-read" %}', {
+        method: 'POST',
+        body: formData,
+        headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+        }
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            fetchNotifications(); // Refresh notifications
+        }
+    })
+    .catch(error => {
+        console.error('Error marking notification as read:', error);
+    });
+}
+
+function markAllAsRead() {
+    fetch('{% url "notice-actions" room_id=session.room.id %}', {
+        method: 'POST',
+        headers: {
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value,
+        }
+    })
+    .then(response => response.json())
+    .then(data => {
+        if (data.success) {
+            fetchNotifications(); // Refresh notifications
+        }
+    })
+    .catch(error => {
+        console.error('Error marking all notifications as read:', error);
+    });
+}
+
+// Close dropdowns when clicking outside
+document.addEventListener('click', function(event) {
+    const notificationContainer = document.querySelector('.notification-container');
+    const membersContainer = document.querySelector('.members-container');
+    
+    if (!notificationContainer.contains(event.target)) {
+        document.getElementById('notification-dropdown').style.display = 'none';
+    }
+    
+    if (!membersContainer.contains(event.target)) {
+        document.getElementById('members-dropdown').style.display = 'none';
+    }
+});
+
+// Load notifications on page load
+document.addEventListener('DOMContentLoaded', function() {
+    fetchNotifications();
+});
+</script>
+
+<!-- Basic CSS for new elements -->
+<style>
+/* Notification Styles */
+/* Modern Session Dashboard Styles */
+
+/* CSS Variables for Theme */
+:root {
+    /* Colors */
+    --primary-color: #667eea;
+    --primary-dark: #5a67d8;
+    --secondary-color: #764ba2;
+    --accent-color: #f093fb;
+    --success-color: #48bb78;
+    --warning-color: #ed8936;
+    --danger-color: #f56565;
+    --info-color: #4299e1;
+    
+    /* Backgrounds */
+    --bg-primary: #0f0f23;
+    --bg-secondary: #1a1a2e;
+    --bg-tertiary: #16213e;
+    --bg-card: #1e1e3f;
+    --bg-hover: #2a2a4a;
+    --bg-glass: rgba(255, 255, 255, 0.05);
+    
+    /* Text */
+    --text-primary: #ffffff;
+    --text-secondary: #a0aec0;
+    --text-muted: #718096;
+    
+    /* Borders */
+    --border-color: #2d3748;
+    --border-hover: #4a5568;
+    
+    /* Gradients */
+    --primary-gradient: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+    --success-gradient: linear-gradient(135deg, #48bb78 0%, #38a169 100%);
+    --warning-gradient: linear-gradient(135deg, #ed8936 0%, #dd6b20 100%);
+    --danger-gradient: linear-gradient(135deg, #f56565 0%, #e53e3e 100%);
+    --glass-gradient: linear-gradient(135deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0.05) 100%);
+    
+    /* Effects */
+    --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.12), 0 1px 2px rgba(0, 0, 0, 0.24);
+    --shadow-md: 0 4px 6px rgba(0, 0, 0, 0.15), 0 2px 4px rgba(0, 0, 0, 0.12);
+    --shadow-lg: 0 10px 15px rgba(0, 0, 0, 0.15), 0 4px 6px rgba(0, 0, 0, 0.10);
+    --shadow-xl: 0 20px 25px rgba(0, 0, 0, 0.15), 0 10px 10px rgba(0, 0, 0, 0.04);
+    --glow-primary: 0 0 20px rgba(102, 126, 234, 0.3);
+    --glow-success: 0 0 20px rgba(72, 187, 120, 0.3);
+    --glow-warning: 0 0 20px rgba(237, 137, 54, 0.3);
+    --glow-danger: 0 0 20px rgba(245, 101, 101, 0.3);
+    
+    /* Spacing */
+    --space-xs: 0.25rem;
+    --space-sm: 0.5rem;
+    --space-md: 1rem;
+    --space-lg: 1.5rem;
+    --space-xl: 2rem;
+    --space-2xl: 3rem;
+    
+    /* Border Radius */
+    --radius-sm: 0.375rem;
+    --radius-md: 0.5rem;
+    --radius-lg: 0.75rem;
+    --radius-xl: 1rem;
+    --radius-full: 9999px;
+    
+    /* Transitions */
+    --transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+    --transition-fast: all 0.15s ease-out;
+}
+
+/* Base Styles */
+body {
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    line-height: 1.6;
+    overflow-x: hidden;
+}
+
+/* Session Header Styles */
+/* Session Header - Lower stacking context */
+.session-header {
+    background: var(--glass-gradient);
+    backdrop-filter: blur(20px);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-xl);
+    padding: var(--space-xl);
+    margin-bottom: var(--space-xl);
+    position: relative;
+    overflow: visible;
+    box-shadow: var(--shadow-lg);
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: var(--space-lg);
+    z-index: 1;
+}
+
+.session-header::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: var(--primary-gradient);
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+}
+
+.session-info {
+    flex: 1;
+}
+
+.breadcrumb {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    margin-bottom: var(--space-md);
+    font-size: 0.9rem;
+}
+
+.breadcrumb-link {
+    color: var(--primary-color);
+    text-decoration: none;
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-md);
+    transition: var(--transition);
+}
+
+.breadcrumb-link:hover {
+    background: var(--bg-hover);
+    transform: translateY(-1px);
+}
+
+.breadcrumb-separator {
+    color: var(--text-muted);
+}
+
+.current-page {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+.session-description {
+    color: var(--text-secondary);
+    margin-bottom: var(--space-lg);
+    font-size: 1.1rem;
+    line-height: 1.5;
+}
+
+.session-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-lg);
+}
+
+.meta-item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    padding: var(--space-sm) var(--space-md);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    font-size: 0.9rem;
+    position: relative;
+    overflow: hidden;
+}
+
+.meta-item::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 3px;
+    height: 100%;
+    background: var(--primary-gradient);
+}
+
+.meta-item.status-started::before {
+    background: var(--success-gradient);
+}
+
+.meta-item.status-pending::before {
+    background: var(--warning-gradient);
+}
+
+.meta-item.deadline-timer::before {
+    background: var(--danger-gradient);
+}
+
+.meta-item.auto-end-info::before {
+    background: var(--info-color);
+}
+
+.meta-icon {
+    font-size: 1.1rem;
+    opacity: 0.8;
+}
+
+.meta-label {
+    color: var(--text-muted);
+    font-weight: 500;
+}
+
+.meta-value {
+    color: var(--text-primary);
+    font-weight: 600;
+}
+
+/* Session Actions */
+.session-actions {
+    display: flex;
+    align-items: center;
+    gap: var(--space-md);
+    flex-wrap: wrap;
+}
+
+.btn {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-sm);
+    padding: var(--space-sm) var(--space-lg);
+    border: none;
+    border-radius: var(--radius-lg);
+    font-weight: 600;
+    font-size: 0.9rem;
+    text-decoration: none;
+    cursor: pointer;
+    transition: var(--transition);
+    position: relative;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
+.btn::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: -100%;
+    width: 100%;
+    height: 100%;
+    background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.2), transparent);
+    transition: var(--transition);
+}
+
+.btn:hover::before {
+    left: 100%;
+}
+
+.btn-primary {
+    background: var(--primary-gradient);
+    color: white;
+    box-shadow: var(--shadow-md);
+}
+
+.btn-primary:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lg), var(--glow-primary);
+}
+
+.btn-secondary {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    border: 1px solid var(--border-color);
+}
+
+.btn-secondary:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-hover);
+    transform: translateY(-1px);
+}
+
+.btn-danger {
+    background: var(--danger-gradient);
+    color: white;
+}
+
+.btn-danger:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lg), var(--glow-danger);
+}
+
+.btn-success {
+    background: var(--success-gradient);
+    color: white;
+}
+
+.btn-success:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lg), var(--glow-success);
+}
+
+.btn-warning {
+    background: var(--warning-gradient);
+    color: white;
+}
+
+.btn-warning:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-lg), var(--glow-warning);
+}
+
+.btn-glow {
+    animation: pulse-glow 2s infinite;
+}
+
+@keyframes pulse-glow {
+    0%, 100% { box-shadow: var(--shadow-md); }
+    50% { box-shadow: var(--shadow-lg), var(--glow-primary); }
+}
+
+.btn-small {
+    padding: var(--space-xs) var(--space-sm);
+    font-size: 0.8rem;
+}
+
+.btn-danger-outline {
+    background: transparent;
+    color: var(--danger-color);
+    border: 1px solid var(--danger-color);
+}
+
+.btn-danger-outline:hover {
+    background: var(--danger-color);
+    color: white;
+}
+
+.btn-accent {
+    background: linear-gradient(135deg, var(--accent-color) 0%, var(--secondary-color) 100%);
+    color: white;
+}
+
+.settings-btn {
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-full);
+    padding: var(--space-sm);
+    color: var(--text-secondary);
+    text-decoration: none;
+    transition: var(--transition);
+    width: 40px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.settings-btn:hover {
+    background: var(--bg-hover);
+    color: var(--primary-color);
+    transform: rotate(90deg);
+}
+
+/* Status Messages */
+.status-message {
+    background: var(--glass-gradient);
+    backdrop-filter: blur(20px);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-xl);
+    padding: var(--space-2xl);
+    margin-bottom: var(--space-xl);
+    text-align: center;
+    position: relative;
+    overflow: hidden;
+}
+
+.status-message::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 3px;
+    background: var(--primary-gradient);
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+}
+
+.status-message.waiting::before {
+    background: var(--warning-gradient);
+}
+
+.status-message.join-prompt::before {
+    background: var(--success-gradient);
+}
+
+.status-icon {
+    font-size: 3rem;
+    margin-bottom: var(--space-md);
+    opacity: 0.8;
+}
+
+.status-content h3 {
+    color: var(--text-primary);
+    margin-bottom: var(--space-md);
+    font-size: 1.5rem;
+    font-weight: 700;
+}
+
+.status-content p {
+    color: var(--text-secondary);
+    margin-bottom: var(--space-xl);
+    font-size: 1.1rem;
+}
+
+/* Main Content Layout */
+.main-content {
+    display: grid;
+    grid-template-columns: 2fr 1fr;
+    gap: var(--space-xl);
+    align-items: start;
+}
+
+.left-panel,
+.right-panel {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xl);
+}
+
+/* Content Cards */
+/* Content Cards - Lower stacking context */
+.content-card {
+    background: var(--glass-gradient);
+    backdrop-filter: blur(20px);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-xl);
+    overflow: hidden;
+    box-shadow: var(--shadow-lg);
+    transition: var(--transition);
+    position: relative;
+    z-index: 1;
+}
+
+.content-card:hover {
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-xl);
+}
+
+.card-header {
+    padding: var(--space-xl);
+    border-bottom: 1px solid var(--border-color);
+    background: var(--bg-glass);
+}
+
+.card-title {
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+    margin: 0;
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.title-icon {
+    font-size: 1.4rem;
+    opacity: 0.8;
+}
+
+.card-content {
+    padding: var(--space-xl);
+}
+
+/* Task Cards */
+.tasks-grid {
+    display: grid;
+    gap: var(--space-lg);
+}
+
+.task-card {
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: var(--space-lg);
+    transition: var(--transition);
+    position: relative;
+    overflow: hidden;
+}
+
+.task-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 4px;
+    height: 100%;
+    background: var(--primary-gradient);
+    transition: var(--transition);
+}
+
+.task-card:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-hover);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+}
+
+.task-card.task-completed {
+    opacity: 0.7;
+    border-color: var(--success-color);
+}
+
+.task-card.task-completed::before {
+    background: var(--success-gradient);
+}
+
+.task-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: var(--space-md);
+    margin-bottom: var(--space-lg);
+}
+
+.task-title-section {
+    flex: 1;
+}
+
+.task-title {
+    color: var(--text-primary);
+    margin: 0 0 var(--space-md) 0;
+    font-size: 1.1rem;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.task-stats {
+    display: flex;
+    gap: var(--space-md);
+    flex-wrap: wrap;
+}
+
+.stat-item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    font-size: 0.8rem;
+}
+
+.stat-item.today {
+    border-color: var(--primary-color);
+    background: rgba(102, 126, 234, 0.1);
+}
+
+.stat-item.total {
+    border-color: var(--success-color);
+    background: rgba(72, 187, 120, 0.1);
+}
+
+.stat-icon {
+    opacity: 0.8;
+}
+
+.stat-value {
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.stat-label {
+    color: var(--text-muted);
+}
+
+.task-status {
+    flex-shrink: 0;
+}
+
+.status-badge {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-full);
+    font-size: 0.75rem;
+    font-weight: 600;
+    border: 1px solid;
+}
+
+.status-badge.completed {
+    background: rgba(72, 187, 120, 0.1);
+    color: var(--success-color);
+    border-color: var(--success-color);
+}
+
+.status-badge.active {
+    background: rgba(102, 126, 234, 0.1);
+    color: var(--primary-color);
+    border-color: var(--primary-color);
+}
+
+.status-badge.pending {
+    background: rgba(237, 137, 54, 0.1);
+    color: var(--warning-color);
+    border-color: var(--warning-color);
+}
+
+.badge-icon {
+    font-size: 0.8rem;
+}
+
+/* Task Actions */
+.task-actions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+}
+
+.time-form {
+    width: 100%;
+}
+
+.time-input-group {
+    display: flex;
+    gap: var(--space-sm);
+    align-items: center;
+}
+
+.input-wrapper {
+    position: relative;
+    flex: 1;
+}
+
+.time-input {
+    width: 100%;
+    padding: var(--space-sm) var(--space-md);
+    padding-right: 2.5rem;
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    color: var(--text-primary);
+    font-size: 0.9rem;
+    transition: var(--transition);
+}
+
+.time-input:focus {
+    outline: none;
+    border-color: var(--primary-color);
+    box-shadow: 0 0 0 3px rgba(102, 126, 234, 0.1);
+}
+
+.input-icon {
+    position: absolute;
+    right: var(--space-sm);
+    top: 50%;
+    transform: translateY(-50%);
+    color: var(--text-muted);
+    pointer-events: none;
+}
+
+.task-controls {
+    display: flex;
+    gap: var(--space-sm);
+    align-items: center;
+}
+
+/* Friends Progress */
+.friends-grid {
+    display: grid;
+    gap: var(--space-lg);
+}
+
+.friend-card {
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: var(--space-lg);
+    transition: var(--transition);
+    position: relative;
+    overflow: hidden;
+}
+
+.friend-card::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 4px;
+    height: 100%;
+    background: var(--secondary-color);
+    transition: var(--transition);
+}
+
+.friend-card:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-hover);
+    transform: translateY(-2px);
+    box-shadow: var(--shadow-md);
+}
+
+.friend-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: var(--space-md);
+    margin-bottom: var(--space-lg);
+}
+
+.friend-info {
+    display: flex;
+    align-items: center;
+    gap: var(--space-md);
+    flex: 1;
+}
+
+.friend-profile-link {
+    text-decoration: none;
+}
+
+.friend-avatar {
+    width: 3rem;
+    height: 3rem;
+    border-radius: var(--radius-full);
+    background: var(--primary-gradient);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: white;
+    font-weight: 700;
+    font-size: 1rem;
+    box-shadow: var(--shadow-md);
+    transition: var(--transition);
+}
+
+.friend-profile-link:hover .friend-avatar {
+    transform: scale(1.1);
+    box-shadow: var(--shadow-lg);
+}
+
+.friend-details {
+    flex: 1;
+}
+
+.friend-name-link {
+    text-decoration: none;
+    color: inherit;
+}
+
+.friend-name {
+    color: var(--text-primary);
+    margin: 0 0 var(--space-xs) 0;
+    font-size: 1rem;
+    font-weight: 600;
+    transition: var(--transition);
+}
+
+.friend-name-link:hover .friend-name {
+    color: var(--primary-color);
+}
+
+.friend-stats {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-xs);
+    font-size: 0.8rem;
+}
+
+.stat-today {
+    color: var(--primary-color);
+    font-weight: 600;
+}
+
+.stat-total {
+    color: var(--text-muted);
+}
+
+.friend-status {
+    flex-shrink: 0;
+}
+
+.status-indicator {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    font-size: 0.8rem;
+    font-weight: 500;
+}
+
+.status-indicator.active {
+    color: var(--success-color);
+}
+
+.status-indicator.inactive {
+    color: var(--text-muted);
+}
+
+.status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: var(--radius-full);
+    background: currentColor;
+    animation: pulse 2s infinite;
+}
+
+@keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.5; }
+}
+
+/* Friend Tasks Expanded */
+.friend-tasks-expanded {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+}
+
+.friend-task-detailed {
+    background: var(--bg-primary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-md);
+    padding: var(--space-md);
+    transition: var(--transition);
+    position: relative;
+}
+
+.friend-task-detailed::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 3px;
+    height: 100%;
+    background: var(--primary-gradient);
+    border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+}
+
+.friend-task-detailed:hover {
+    background: var(--bg-secondary);
+    border-color: var(--border-hover);
+}
+
+.friend-task-detailed.completed {
+    opacity: 0.7;
+    border-color: var(--success-color);
+}
+
+.friend-task-detailed.completed::before {
+    background: var(--success-gradient);
+}
+
+.friend-task-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: var(--space-md);
+}
+
+.friend-task-title-section {
+    flex: 1;
+}
+
+.friend-task-title {
+    margin: 0 0 var(--space-sm) 0;
+    color: var(--text-primary);
+    font-size: 0.95rem;
+    font-weight: 500;
+}
+
+.friend-task-stats {
+    display: flex;
+    gap: var(--space-sm);
+    flex-wrap: wrap;
+}
+
+.friend-stat-item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+    background: var(--bg-tertiary);
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-color);
+    font-size: 0.75rem;
+}
+
+.friend-stat-item.today {
+    border-color: var(--primary-color);
+    background: rgba(102, 126, 234, 0.1);
+}
+
+.friend-stat-item.total {
+    border-color: var(--text-muted);
+}
+
+.friend-task-status {
+    flex-shrink: 0;
+}
+
+.friend-status-badge {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-md);
+    font-size: 0.7rem;
+    font-weight: 500;
+    border: 1px solid;
+}
+
+.friend-status-badge.completed {
+    background: rgba(72, 187, 120, 0.1);
+    color: var(--success-color);
+    border-color: var(--success-color);
+}
+
+.friend-status-badge.active {
+    background: rgba(102, 126, 234, 0.1);
+    color: var(--primary-color);
+    border-color: var(--primary-color);
+}
+
+.friend-status-badge.pending {
+    background: rgba(237, 137, 54, 0.1);
+    color: var(--warning-color);
+    border-color: var(--warning-color);
+}
+
+.no-tasks {
+    padding: var(--space-lg);
+    text-align: center;
+}
+
+.no-tasks-text {
+    color: var(--text-muted);
+    font-style: italic;
+    font-size: 0.9rem;
+}
+
+/* Empty States */
+.empty-state {
+    text-align: center;
+    padding: var(--space-2xl) var(--space-xl);
+}
+
+.empty-icon {
+    font-size: 4rem;
+    opacity: 0.5;
+    margin-bottom: var(--space-lg);
+}
+
+.empty-state h3 {
+    color: var(--text-primary);
+    margin-bottom: var(--space-md);
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+
+.empty-state p {
+    color: var(--text-secondary);
+    margin-bottom: var(--space-xl);
+    font-size: 1rem;
+    line-height: 1.5;
+}
+
+/* Right Panel Specific */
+.stats-card .card-content {
+    padding: var(--space-lg);
+}
+
+.stats-link {
+    display: flex;
+    align-items: center;
+    gap: var(--space-md);
+    padding: var(--space-lg);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    color: var(--text-primary);
+    text-decoration: none;
+    transition: var(--transition);
+    position: relative;
+    overflow: hidden;
+}
+
+.stats-link::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 4px;
+    height: 100%;
+    background: var(--info-color);
+    transition: var(--transition);
+}
+
+.stats-link:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-hover);
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-md);
+}
+
+.stats-link:hover::before {
+    width: 8px;
+}
+
+.stats-icon {
+    font-size: 1.5rem;
+    color: var(--info-color);
+}
+
+.stats-text {
+    flex: 1;
+    font-weight: 600;
+}
+
+.stats-arrow {
+    color: var(--text-muted);
+    transition: var(--transition);
+}
+
+.stats-link:hover .stats-arrow {
+    color: var(--info-color);
+    transform: translateX(4px);
+}
+
+/* Leaderboard */
+.session-countdown {
+    text-align: center;
+    padding: var(--space-2xl);
+}
+
+.countdown-icon {
+    font-size: 3rem;
+    margin-bottom: var(--space-lg);
+    opacity: 0.8;
+}
+
+.session-countdown h3 {
+    color: var(--text-primary);
+    margin-bottom: var(--space-md);
+    font-size: 1.25rem;
+    font-weight: 600;
+}
+
+.session-countdown p {
+    color: var(--text-secondary);
+    margin-bottom: var(--space-lg);
+    line-height: 1.5;
+}
+
+.preparation-tip {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-sm);
+    padding: var(--space-md);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    font-size: 0.9rem;
+}
+
+.tip-icon {
+    color: var(--warning-color);
+}
+
+.tip-text {
+    color: var(--text-secondary);
+}
+
+.leaderboard-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-md);
+}
+
+.leaderboard-item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-md);
+    padding: var(--space-md);
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    transition: var(--transition);
+    position: relative;
+    overflow: hidden;
+}
+
+.leaderboard-item::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 4px;
+    height: 100%;
+    background: var(--text-muted);
+    transition: var(--transition);
+}
+
+.leaderboard-item.rank-1 {
+    background: linear-gradient(135deg, rgba(255, 215, 0, 0.1) 0%, var(--bg-tertiary) 100%);
+    border-color: #ffd700;
+}
+
+.leaderboard-item.rank-1::before {
+    background: linear-gradient(180deg, #ffd700 0%, #ffed4e 100%);
+}
+
+.leaderboard-item.rank-2 {
+    background: linear-gradient(135deg, rgba(192, 192, 192, 0.1) 0%, var(--bg-tertiary) 100%);
+    border-color: #c0c0c0;
+}
+
+.leaderboard-item.rank-2::before {
+    background: linear-gradient(180deg, #c0c0c0 0%, #e5e5e5 100%);
+}
+
+.leaderboard-item.rank-3 {
+    background: linear-gradient(135deg, rgba(205, 127, 50, 0.1) 0%, var(--bg-tertiary) 100%);
+    border-color: #cd7f32;
+}
+
+.leaderboard-item.rank-3::before {
+    background: linear-gradient(180deg, #cd7f32 0%, #daa520 100%);
+}
+
+.leaderboard-item:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-hover);
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-md);
+}
+
+.rank-position {
+    display: flex;
+    align-items: center;
+    gap: var(--space-xs);
+    min-width: 3rem;
+}
+
+.rank-number {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: var(--text-primary);
+    text-align: center;
+    min-width: 2rem;
+}
+
+.rank-crown,
+.rank-medal {
+    font-size: 1.2rem;
+    filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.3));
+}
+
+.rank-info-link {
+    text-decoration: none;
+    color: inherit;
+    flex: 1;
+}
+
+.rank-info {
+    flex: 1;
+}
+
+.rank-username {
+    color: var(--text-primary);
+    font-weight: 600;
+    font-size: 1rem;
+    transition: var(--transition);
+    display: block;
+    margin-bottom: var(--space-xs);
+}
+
+.rank-info-link:hover .rank-username {
+    color: var(--primary-color);
+}
+
+.rank-score {
+    color: var(--text-secondary);
+    font-size: 0.9rem;
+    font-weight: 500;
+}
+
+.no-rankings {
+    text-align: center;
+    padding: var(--space-2xl);
+}
+
+.no-rankings-icon {
+    font-size: 3rem;
+    opacity: 0.5;
+    margin-bottom: var(--space-md);
+}
+
+.no-rankings p {
+    color: var(--text-muted);
+    font-style: italic;
+}
+
+/* Notification Styles */
+/* Notification and Members Containers - Higher Stacking Context */
+.notification-container, 
+.members-container {
+    position: relative;
+    display: inline-block;
+    z-index: 1000;
+}
+.notification-container {
+    z-index: 9999;
+}
+
+.notification-btn, 
+.members-btn {
+    position: relative;
+    background: var(--bg-tertiary);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    padding: var(--space-sm) var(--space-md);
+    color: var(--text-primary);
+    cursor: pointer;
+    transition: var(--transition);
+    font-size: 0.9rem;
+    font-weight: 500;
+    display: flex;
+    align-items: center;
+    gap: var(--space-sm);
+}
+
+.notification-btn:hover, 
+.members-btn:hover {
+    background: var(--bg-hover);
+    border-color: var(--border-hover);
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-sm);
+}
+
+.notification-icon,
+.btn-icon {
+    font-size: 1rem;
+    opacity: 0.8;
+}
+
+.notification-badge {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    background: var(--danger-gradient);
+    color: white;
+    border-radius: var(--radius-full);
+    width: 20px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.7rem;
+    font-weight: 700;
+    box-shadow: var(--shadow-sm);
+    animation: badge-bounce 0.5s ease-out;
+}
+
+@keyframes badge-bounce {
+    0% { transform: scale(0); }
+    50% { transform: scale(1.2); }
+    100% { transform: scale(1); }
+}
+
+.notification-dropdown, 
+.members-dropdown {
+    position: absolute;
+    top: calc(100% + var(--space-sm));
+    right: 0;
+    background: var(--bg-card);
+    backdrop-filter: blur(20px);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-xl);
+    width: 320px;
+    max-height: 450px;
+    overflow: hidden;
+    z-index: 9999;
+    opacity: 0;
+    transform: translateY(-10px);
+    animation: dropdown-appear 0.3s ease-out forwards;
+    display: flex;
+    flex-direction: column;
+}
+
+@keyframes dropdown-appear {
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.notification-header, 
+.members-header {
+    padding: var(--space-lg);
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--bg-glass);
+    flex-shrink: 0;
+}
+
+.notification-header h3, 
+.members-header h3 {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 600;
+    color: var(--text-primary);
+}
+
+.mark-all-read-btn {
+    background: none;
+    border: none;
+    color: var(--primary-color);
+    cursor: pointer;
+    font-size: 0.8rem;
+    font-weight: 500;
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-md);
+    transition: var(--transition);
+}
+
+.mark-all-read-btn:hover {
+    background: rgba(102, 126, 234, 0.1);
+}
+
+.notification-list, 
+.members-list {
+    flex: 1;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-color) transparent;
+    max-height: 300px;
+}
+
+.notification-list::-webkit-scrollbar,
+.members-list::-webkit-scrollbar {
+    width: 6px;
+}
+
+.notification-list::-webkit-scrollbar-track,
+.members-list::-webkit-scrollbar-track {
+    background: transparent;
+    margin: var(--space-xs);
+}
+
+.notification-list::-webkit-scrollbar-thumb,
+.members-list::-webkit-scrollbar-thumb {
+    background: var(--border-color);
+    border-radius: var(--radius-full);
+    transition: var(--transition);
+}
+
+.notification-list::-webkit-scrollbar-thumb:hover,
+.members-list::-webkit-scrollbar-thumb:hover {
+    background: var(--primary-color);
+}
+
+/* Scroll fade effects */
+.notification-list::before,
+.notification-list::after {
+    content: '';
+    position: sticky;
+    display: block;
+    height: 1px;
+    z-index: 1;
+}
+
+.notification-list::before {
+    top: 0;
+    background: linear-gradient(to bottom, var(--bg-card), transparent);
+    margin-bottom: -1px;
+}
+
+.notification-list::after {
+    bottom: 0;
+    background: linear-gradient(to top, var(--bg-card), transparent);
+    margin-top: -1px;
+}
+
+.notification-item {
+    padding: var(--space-md);
+    border-bottom: 1px solid var(--border-color);
+    cursor: pointer;
+    transition: var(--transition);
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: var(--space-sm);
+}
+
+.notification-item:hover {
+    background: var(--bg-hover);
+}
+
+.notification-item:last-child {
+    border-bottom: none;
+}
+
+.notification-content {
+    flex: 1;
+}
+
+.notification-title {
+    font-size: 0.9rem;
+    font-weight: 600;
+    margin: 0 0 var(--space-xs) 0;
+    color: var(--text-primary);
+    line-height: 1.3;
+}
+
+.notification-preview {
+    font-size: 0.8rem;
+    color: var(--text-secondary);
+    margin: 0 0 var(--space-xs) 0;
+    line-height: 1.4;
+}
+
+.notification-author {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    font-weight: 500;
+}
+
+.notification-mark-read {
+    background: var(--success-gradient);
+    color: white;
+    border: none;
+    border-radius: var(--radius-full);
+    width: 24px;
+    height: 24px;
+    cursor: pointer;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.7rem;
+    font-weight: 700;
+    transition: var(--transition);
+    box-shadow: var(--shadow-sm);
+}
+
+.notification-mark-read:hover {
+    transform: scale(1.1);
+    box-shadow: var(--shadow-md);
+}
+
+.notification-footer {
+    padding: var(--space-lg);
+    border-top: 1px solid var(--border-color);
+    text-align: center;
+    background: var(--bg-glass);
+    flex-shrink: 0;
+}
+
+.see-all-btn {
+    color: var(--primary-color);
+    text-decoration: none;
+    font-size: 0.9rem;
+    font-weight: 500;
+    padding: var(--space-xs) var(--space-sm);
+    border-radius: var(--radius-md);
+    transition: var(--transition);
+}
+
+.see-all-btn:hover {
+    background: rgba(102, 126, 234, 0.1);
+}
+
+.no-notifications {
+    padding: var(--space-2xl);
+    text-align: center;
+    color: var(--text-muted);
+    font-style: italic;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-md);
+}
+
+.no-notifications::before {
+    content: '📭';
+    font-size: 2rem;
+    opacity: 0.5;
+}
+
+/* Members Dropdown Specific */
+.member-item {
+    display: flex;
+    align-items: center;
+    gap: var(--space-md);
+    padding: var(--space-md);
+    border-bottom: 1px solid var(--border-color);
+    color: var(--text-primary);
+    text-decoration: none;
+    transition: var(--transition);
+}
+
+.member-item:hover {
+    background: var(--bg-hover);
+}
+
+.member-item:last-child {
+    border-bottom: none;
+}
+
+.member-avatar {
+    width: 2.5rem;
+    height: 2.5rem;
+    border-radius: var(--radius-full);
+    background: var(--primary-gradient);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: white;
+    font-weight: 700;
+    font-size: 0.8rem;
+    box-shadow: var(--shadow-sm);
+    flex-shrink: 0;
+}
+
+.member-info {
+    flex: 1;
+    min-width: 0;
+}
+
+.member-name {
+    display: block;
+    font-weight: 600;
+    margin-bottom: var(--space-xs);
+    color: var(--text-primary);
+    transition: var(--transition);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.member-item:hover .member-name {
+    color: var(--primary-color);
+}
+
+.member-stats {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    font-weight: 500;
+}
+
+/* Notification Modal */
+.notification-modal {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.8);
+    backdrop-filter: blur(10px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 2000;
+    opacity: 0;
+    animation: modal-appear 0.3s ease-out forwards;
+}
+
+@keyframes modal-appear {
+    to { opacity: 1; }
+}
+
+.notification-modal-content {
+    background: var(--bg-card);
+    backdrop-filter: blur(20px);
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-xl);
+    width: 90%;
+    max-width: 500px;
+    max-height: 80vh;
+    overflow: hidden;
+    box-shadow: var(--shadow-xl);
+    transform: scale(0.9);
+    animation: modal-content-appear 0.3s ease-out forwards;
+}
+
+@keyframes modal-content-appear {
+    to { transform: scale(1); }
+}
+
+.notification-modal-header {
+    padding: var(--space-xl);
+    border-bottom: 1px solid var(--border-color);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: var(--bg-glass);
+}
+
+.notification-modal-header h3 {
+    margin: 0;
+    color: var(--text-primary);
+    font-weight: 600;
+    font-size: 1.1rem;
+}
+
+.modal-close-btn {
+    background: none;
+    border: none;
+    font-size: 1.5rem;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 0;
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-md);
+    transition: var(--transition);
+}
+
+.modal-close-btn:hover {
+    background: var(--bg-hover);
+    color: var(--text-primary);
+}
+
+.notification-modal-body {
+    padding: var(--space-xl);
+    max-height: 60vh;
+    overflow-y: auto;
+}
+
+.notification-author-info {
+    font-size: 0.9rem;
+    color: var(--text-muted);
+    margin-bottom: var(--space-lg);
+    padding-bottom: var(--space-sm);
+    border-bottom: 1px solid var(--border-color);
+    font-weight: 500;
+}
+
+.notification-full-content {
+    line-height: 1.6;
+    color: var(--text-primary);
+    font-size: 0.95rem;
+}
+
+.notification-modal-footer {
+    padding: var(--space-xl);
+    border-top: 1px solid var(--border-color);
+    display: flex;
+    gap: var(--space-md);
+    justify-content: flex-end;
+    background: var(--bg-glass);
+}
+
+/* Timer Styles */
+.deadline-timer .meta-value {
+    font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+    font-weight: 700;
+    font-size: 0.9rem;
+    letter-spacing: 0.5px;
+}
+
+.auto-end-info {
+    border-color: var(--warning-color);
+    background: rgba(237, 137, 54, 0.1);
+}
+
+.auto-end-info::before {
+    background: var(--warning-gradient);
+}
+
+/* Responsive Design */
+@media (max-width: 1200px) {
+    .main-content {
+        grid-template-columns: 1fr;
+    }
+    
+    .right-panel {
+        order: -1;
+    }
+}
+
+@media (max-width: 768px) {
+    :root {
+        --space-xs: 0.2rem;
+        --space-sm: 0.4rem;
+        --space-md: 0.8rem;
+        --space-lg: 1.2rem;
+        --space-xl: 1.6rem;
+        --space-2xl: 2.4rem;
+    }
+    
+    .session-header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--space-lg);
+        padding: var(--space-lg);
+    }
+    
+    .session-meta {
+        flex-direction: column;
+        gap: var(--space-sm);
+    }
+    
+    .meta-item {
+        justify-content: space-between;
+    }
+    
+    .session-actions {
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: var(--space-sm);
+    }
+    
+    .notification-dropdown, 
+    .members-dropdown {
+        width: 280px;
+        right: -30px;
+    }
+    
+    .task-header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--space-md);
+    }
+    
+    .task-stats {
+        flex-direction: column;
+        gap: var(--space-sm);
+    }
+    
+    .time-input-group {
+        flex-direction: column;
+        align-items: stretch;
+    }
+    
+    .task-controls {
+        justify-content: center;
+    }
+    
+    .friend-header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--space-md);
+    }
+    
+    .friend-info {
+        justify-content: center;
+    }
+    
+    .friend-task-header {
+        flex-direction: column;
+        align-items: stretch;
+        gap: var(--space-sm);
+    }
+    
+    .friend-task-stats {
+        flex-direction: column;
+        gap: var(--space-xs);
+    }
+    
+    .notification-modal-content {
+        width: 95%;
+        margin: var(--space-md);
+    }
+    
+    .notification-modal-footer {
+        flex-direction: column-reverse;
+    }
+}
+
+@media (max-width: 480px) {
+    .session-header {
+        padding: var(--space-md);
+    }
+    
+    .card-header,
+    .card-content {
+        padding: var(--space-md);
+    }
+    
+    .task-card,
+    .friend-card {
+        padding: var(--space-md);
+    }
+    
+    .notification-dropdown, 
+    .members-dropdown {
+        width: 260px;
+        right: -40px;
+    }
+    
+    .btn {
+        font-size: 0.8rem;
+        padding: var(--space-xs) var(--space-md);
+    }
+    
+    .btn-small {
+        font-size: 0.75rem;
+        padding: var(--space-xs) var(--space-sm);
+    }
+}
+
+/* Accessibility Improvements */
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
+}
+
+/* Focus Styles */
+.btn:focus,
+.time-input:focus,
+.notification-btn:focus,
+.members-btn:focus,
+.settings-btn:focus {
+    outline: 2px solid var(--primary-color);
+    outline-offset: 2px;
+}
+
+/* Print Styles */
+@media print {
+    .session-actions,
+    .notification-container,
+    .members-container,
+    .notification-dropdown,
+    .members-dropdown,
+    .notification-modal {
+        display: none !important;
+    }
+    
+    .content-card {
+        break-inside: avoid;
+    }
+}
+
+/* High Contrast Mode */
+@media (prefers-contrast: high) {
+    :root {
+        --border-color: #ffffff;
+        --border-hover: #ffffff;
+        --text-secondary: #ffffff;
+        --text-muted: #cccccc;
+    }
+}
+
+/* lift the whole header above the cards */
+.session-header { z-index: 10; }          /* was 1 */
+
+/* (optional but safer) lower the cards */
+.content-card { z-index: 0; }              /* was 1 */
+
+/* keep dropdowns on top of the header itself */
+.notification-dropdown,
+.members-dropdown { z-index: 11; }
+
+</style>
+
+{% endblock %}
